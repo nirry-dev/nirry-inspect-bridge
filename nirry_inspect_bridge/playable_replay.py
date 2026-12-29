@@ -914,5 +914,6 @@ def write_swarm_replay_html(output_path: Path, run_data: Optional[Mapping[str, A
     """Write the self-contained HTML Swarm Replay Widget to output_path."""
     html = render_swarm_replay_html(run_data)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(html, encoding="utf-8", newline="\n")
+    with output_path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(html)
     return output_path

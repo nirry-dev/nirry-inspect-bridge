@@ -216,5 +216,6 @@ def export_bundle_file(
         allow_non_public=allow_non_public,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(code, encoding="utf-8", newline="\n")
+    with output_path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(code)
     return len(bundles)
