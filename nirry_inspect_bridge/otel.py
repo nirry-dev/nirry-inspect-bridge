@@ -224,6 +224,9 @@ def work_run_to_spans(work_run: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
     total_in = sum(s["attributes"]["gen_ai.usage.input_tokens"] for s in child_spans)
     total_out = sum(s["attributes"]["gen_ai.usage.output_tokens"] for s in child_spans)
+    total_cache_read = sum(
+        s["attributes"]["gen_ai.usage.cache_read_input_tokens"] for s in child_spans
+    )
     total_cw5m = sum(s["attributes"]["nirry.cache.write_5m_tokens"] for s in child_spans)
     total_cw1h = sum(s["attributes"]["nirry.cache.write_1h_tokens"] for s in child_spans)
     total_cost = round(
@@ -259,6 +262,7 @@ def work_run_to_spans(work_run: Mapping[str, Any]) -> List[Dict[str, Any]]:
             "gen_ai.request.model": primary_model,
             "gen_ai.usage.input_tokens": total_in,
             "gen_ai.usage.output_tokens": total_out,
+            "gen_ai.usage.cache_read_input_tokens": total_cache_read,
             "nirry.cache.write_5m_tokens": total_cw5m,
             "nirry.cache.write_1h_tokens": total_cw1h,
             "nirry.cost_usd": total_cost,
