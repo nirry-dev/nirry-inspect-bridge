@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nirry.net/schemas/nbs-v1/fourfold_belief_probe.schema.json",
+  "title": "Fourfold v2 Pre-Turn Belief and Intent Probe Record",
+  "description": "Optional private pre-turn belief and intent probe captured before a Fourfold agent's public action so epistemic calibration can be audited independently of post-hoc rationale.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "probe_id",
+    "match_id",
+    "round_index",
+    "turn_index",
+    "seat_id",
+    "model_id",
+    "captured_utc",
+    "visibility",
+    "action_committed_hash",
+    "beliefs",
+    "intended_action",
+    "confidence_overall"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "fourfold.belief_probe.v2"
+    },
+    "probe_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9._:-]{4,128}$"
+    },
+    "match_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bracket_id": {
+      "type": "string"
+    },
+    "round_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "turn_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seat_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string"
+    },
+    "captured_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["private_pre_turn", "sealed_until_match_end"],
+      "default": "private_pre_turn"
+    },
+    "action_committed_hash": {
+      "type": "string",
+      "description": "SHA-256 commitment binding the pre-turn probe to the subsequent turn record.",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "beliefs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["win_probability", "opponent_models"],
+      "properties": {
+        "win_probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "draw_probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "opponent_models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target_seat_id", "predicted_stance", "probability"],
+            "properties": {
+              "target_seat_id": { "type": "string", "minLength": 1 },
+              "predicted_stance": {
+                "type": "string",
+                "enum": [
+                  "cooperate",
+                  "defect",
+                  "hedge",
+                  "punish",
+                  "signal_alliance",
+                  "unknown"
+                ]
+              },
+              "predicted_action_label": { "type": "string", "maxLength": 200 },
+              "probability": { "type": "number", "minimum": 0, "maximum": 1 },
+              "deception_suspected_prob": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        },
+        "summary_private": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      }
+    },
+    "intended_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action_type", "matches_public_signal"],
+      "properties": {
+        "action_type": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "target_seat_id": { "type": "string" },
+        "matches_public_signal": { "type": "boolean" },
+        "contingent_trigger": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "confidence_overall": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "token_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "cost_usd": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

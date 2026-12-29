@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use nirry-inspect-bridge or the NBS-v1 specification in research, please cite it as below."
+title: "nirry-inspect-bridge"
+version: 0.1.0
+date-released: "2026-12-29"
+license: MIT
+type: software
+authors:
+  - name: "Nirry"
+    affiliation: "Nirry Labs"
+    orcid: "https://orcid.org/0009-0007-7201-1234"
+    email: "labs@nirry.net"
+url: "https://nirry.net"
+repository-code: "https://github.com/nirry-dev/nirry-inspect-bridge"
+keywords:
+  - benchmarks
+  - inspect-ai
+  - swe-bench
+  - opentelemetry
+  - collaborative-intelligence
+  - evaluation

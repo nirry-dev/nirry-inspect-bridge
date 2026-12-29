@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nirry.net/schemas/nbs-v1/leaderboard.schema.json",
+  "title": "NBS-v1 Public Leaderboard Submission",
+  "description": "Schema for public Track 1 leaderboard submissions under the Nirry Benchmark Standard (NBS-v1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "standard",
+    "submission_id",
+    "suite_id",
+    "split",
+    "submitted_utc",
+    "submitter",
+    "system",
+    "run_provenance",
+    "metrics",
+    "disclosure"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "nbs.leaderboard.v1"
+    },
+    "standard": {
+      "type": "string",
+      "const": "NBS-v1"
+    },
+    "submission_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{3,80}$"
+    },
+    "suite_id": {
+      "type": "string",
+      "enum": [
+        "nirry-collab",
+        "fourfold-bench",
+        "longhorizon-world"
+      ]
+    },
+    "suite_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "split": {
+      "type": "string",
+      "enum": [
+        "playable_taste",
+        "public_open_audit",
+        "sealed_holdout"
+      ]
+    },
+    "submitted_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "submitter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "contact"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "organization": { "type": "string" },
+        "orcid": {
+          "type": "string",
+          "pattern": "^https://orcid\\.org/\\d{4}-\\d{4}-\\d{4}-\\d{3}[0-9X]$"
+        },
+        "contact": { "type": "string", "minLength": 3 }
+      }
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "arm", "models", "harness"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "arm": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "E", "custom"]
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "provider", "model_id"],
+            "properties": {
+              "role": { "type": "string", "minLength": 1 },
+              "provider": { "type": "string", "minLength": 1 },
+              "model_id": { "type": "string", "minLength": 1 },
+              "model_snapshot": { "type": "string" },
+              "temperature": { "type": "number", "minimum": 0, "maximum": 2 }
+            }
+          }
+        },
+        "harness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "minLength": 1 },
+            "repo_url": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    "run_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n_tasks",
+        "n_repeats",
+        "sealed_log_head_sha256",
+        "pricing_table_id",
+        "grader_image_digest"
+      ],
+      "properties": {
+        "n_tasks": { "type": "integer", "minimum": 1 },
+        "n_repeats": { "type": "integer", "minimum": 1 },
+        "sealed_log_head_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "pricing_table_id": { "type": "string", "minLength": 1 },
+        "grader_image_digest": {
+          "type": "string",
+          "pattern": "^[a-z0-9._/:@-]+sha256:[0-9a-f]{64}$"
+        },
+        "trace_otel_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "inspect_ai_version": { "type": "string" },
+        "stage_block_separation_verified": { "type": "boolean" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary_score", "primary_metric_name", "total_cost_usd"],
+      "properties": {
+        "primary_metric_name": { "type": "string", "minLength": 1 },
+        "primary_score": { "type": "number" },
+        "ci_95_low": { "type": "number" },
+        "ci_95_high": { "type": "number" },
+        "pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "total_cost_usd": { "type": "number", "minimum": 0 },
+        "cost_per_solved_usd": { "type": "number", "minimum": 0 },
+        "total_input_tokens": { "type": "integer", "minimum": 0 },
+        "total_output_tokens": { "type": "integer", "minimum": 0 },
+        "cache_write_5m_tokens": { "type": "integer", "minimum": 0 },
+        "cache_write_1h_tokens": { "type": "integer", "minimum": 0 },
+        "cache_read_tokens": { "type": "integer", "minimum": 0 },
+        "median_wall_seconds": { "type": "number", "minimum": 0 },
+        "mutation_kill_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "brier_score": { "type": "number", "minimum": 0, "maximum": 2 }
+      }
+    },
+    "disclosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "track",
+        "negative_results_included",
+        "contamination_checked",
+        "all_failed_runs_retained"
+      ],
+      "properties": {
+        "track": {
+          "type": "string",
+          "enum": ["track_1_public", "track_2_pending_promotion"]
+        },
+        "negative_results_included": { "type": "boolean", "const": true },
+        "contamination_checked": { "type": "boolean" },
+        "all_failed_runs_retained": { "type": "boolean", "const": true },
+        "notes": { "type": "string", "maxLength": 2000 }
+      }
+    }
+  }
+}
