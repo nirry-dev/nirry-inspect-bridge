@@ -14,6 +14,54 @@ DEFAULT_EVALBOX_IMAGE = (
 )
 PUBLIC_SPLITS = ("playable_taste", "public_open_audit")
 
+_FENCED_BLOCK_RE = re.compile(r"```(?:diff|patch)?[ \t]*\r?\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-fA-F]+\.\.[0-9a-fA-F]+(?: [0-7]{6})?$")
+
+
+def _extract_unified_diff(text: str) -> str:
+    """Extract a unified diff containing ---, +++, and @@ hunk headers, or ''."""
+    if not text or not text.strip():
+        return ""
+
+    def _has_hunks(candidate: str) -> bool:
+        lines = candidate.splitlines()
+        has_old = any(line.startswith("--- ") for line in lines)
+        has_new = any(line.startswith("+++ ") for line in lines)
+        has_hunk = any(line.startswith("@@ ") for line in lines)
+        return has_old and has_new and has_hunk
+
+    candidates: List[str] = [m.group(1) for m in _FENCED_BLOCK_RE.finditer(text)]
+    candidates.append(text)
+
+    for candidate in candidates:
+        if not _has_hunks(candidate):
+            continue
+        lines = candidate.splitlines()
+        start = 0
+        for idx, line in enumerate(lines):
+            if line.startswith("diff --git ") or line.startswith("--- "):
+                start = idx
+                break
+        cleaned = "\n".join(lines[start:]).strip()
+        return cleaned + "\n" if cleaned else ""
+    return ""
+
+
+def _normalize_unified_diff(diff_text: str) -> tuple[str, bool]:
+    """Strip optional git index metadata lines; return (normalized_diff, had_index_line)."""
+    lines = diff_text.splitlines()
+    kept: List[str] = []
+    has_index_line = False
+    for line in lines:
+        if _GIT_INDEX_LINE_RE.match(line):
+            has_index_line = True
+            continue
+        kept.append(line)
+    normalized = "\n".join(kept)
+    if diff_text.endswith("\n") and normalized:
+        normalized += "\n"
+    return normalized, has_index_line
+
 
 class NonPublicSplitError(ValueError):
     """Raised when attempting to export a sealed/private bundle as a public Inspect AI task."""
@@ -102,6 +150,8 @@ before executing scored runs inside a rootless Linux Docker environment.
 
 from __future__ import annotations
 
+import base64
+import re
 from typing import Any
 
 from inspect_ai import Task, task
@@ -116,8 +166,69 @@ RAW_SAMPLES: list[dict[str, Any]] = {samples_literal}
 
 SYSTEM_PROMPT = (
     "You are solving a Nirry Benchmark Standard (NBS-v1) open-audit coding task. "
-    "Produce a minimal, well-tested unified diff patch matching the task specification."
+    "Emit a minimal unified diff patch (--- a/<path>, +++ b/<path>, @@ ... @@) "
+    "matching the task specification. Omit optional git index metadata lines rather "
+    "than guessing blob hashes, and preserve exact function and module call signatures "
+    "expected by the external test harness."
 )
+
+_FENCED_BLOCK_RE = re.compile(r"```(?:diff|patch)?[ \\t]*\\r?\\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-fA-F]+\\.\\.[0-9a-fA-F]+(?: [0-7]{{6}})?$")
+
+
+def _extract_unified_diff(text: str) -> str:
+    """Extract a unified diff containing ---, +++, and @@ hunk headers, or ''."""
+    if not text or not text.strip():
+        return ""
+
+    def _has_hunks(candidate: str) -> bool:
+        lines = candidate.splitlines()
+        return (
+            any(line.startswith("--- ") for line in lines)
+            and any(line.startswith("+++ ") for line in lines)
+            and any(line.startswith("@@ ") for line in lines)
+        )
+
+    candidates = [m.group(1) for m in _FENCED_BLOCK_RE.finditer(text)]
+    candidates.append(text)
+    for candidate in candidates:
+        if not _has_hunks(candidate):
+            continue
+        lines = candidate.splitlines()
+        start = 0
+        for idx, line in enumerate(lines):
+            if line.startswith("diff --git ") or line.startswith("--- "):
+                start = idx
+                break
+        cleaned = "\\n".join(lines[start:]).strip()
+        return cleaned + "\\n" if cleaned else ""
+    return ""
+
+
+def _normalize_unified_diff(diff_text: str) -> tuple[str, bool]:
+    """Strip optional git index metadata lines; return (normalized_diff, had_index_line)."""
+    kept: list[str] = []
+    has_index_line = False
+    for line in diff_text.splitlines():
+        if _GIT_INDEX_LINE_RE.match(line):
+            has_index_line = True
+            continue
+        kept.append(line)
+    normalized = "\\n".join(kept)
+    if diff_text.endswith("\\n") and normalized:
+        normalized += "\\n"
+    return normalized, has_index_line
+
+
+async def _stage_patch(sbx: Any, path: str, content: str) -> None:
+    if hasattr(sbx, "write_file"):
+        await sbx.write_file(path, content)
+    else:
+        b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        await sbx.exec(
+            ["sh", "-lc", f"printf '%s' {{b64!r}} | base64 -d > {{path}}"],
+            timeout=SANDBOX_TIMEOUT_SEC,
+        )
 
 
 def _build_samples() -> list[Sample]:
@@ -134,29 +245,98 @@ def _build_samples() -> list[Sample]:
 
 @scorer(metrics=[accuracy(), stderr()])
 def evalbox_patch_scorer() -> Scorer:
-    """Template scorer executing verification inside the pinned evalbox sandbox."""
+    """Split 3-dimension patch-applying scorer inside the pinned evalbox sandbox."""
 
     async def score(state: TaskState, target: Target) -> Score:
         completion = state.output.completion or ""
-        if not completion.strip():
-            return Score(value=0.0, explanation="Empty model completion.")
-        # Replace with the benchmark harness command inside the rootless evalbox image.
-        result = await sandbox().exec(
-            ["sh", "-lc", "echo nirry-evalbox-ready"],
-            timeout=SANDBOX_TIMEOUT_SEC,
-        )
-        if not result.success:
+        raw_diff = _extract_unified_diff(completion)
+        if not raw_diff:
             return Score(
                 value=0.0,
-                explanation=f"Evalbox execution failed (exit={{result.returncode}}).",
+                answer=completion[:2000],
+                explanation="No valid unified diff (missing ---/+++/@@ hunks) found in completion.",
+                metadata={{
+                    "patch_applies": 0,
+                    "check_passed": 0,
+                    "git_metadata_valid": None,
+                    "git_metadata_status": "no_diff",
+                }},
             )
+
+        normalized_diff, has_index_line = _normalize_unified_diff(raw_diff)
+        sbx = sandbox()
+
+        if has_index_line:
+            await _stage_patch(sbx, "/tmp/nirry_raw.patch", raw_diff)
+            raw_chk = await sbx.exec(
+                ["sh", "-lc", "git apply --check /tmp/nirry_raw.patch"],
+                timeout=SANDBOX_TIMEOUT_SEC,
+            )
+            git_metadata_valid: int | None = 1 if raw_chk.success else 0
+            git_metadata_status = "valid" if raw_chk.success else "invalid_blob_or_mode"
+        else:
+            git_metadata_valid = None
+            git_metadata_status = "omitted_unscored"
+
+        await _stage_patch(sbx, "/tmp/nirry_candidate.patch", normalized_diff)
+        apply_res = await sbx.exec(
+            [
+                "sh",
+                "-lc",
+                "(git apply --check /tmp/nirry_candidate.patch && git apply /tmp/nirry_candidate.patch) "
+                "|| (patch --dry-run --batch --forward -p1 -i /tmp/nirry_candidate.patch "
+                "&& patch --batch --forward -p1 -i /tmp/nirry_candidate.patch)",
+            ],
+            timeout=SANDBOX_TIMEOUT_SEC,
+        )
+        if not apply_res.success:
+            return Score(
+                value=0.0,
+                answer=normalized_diff[:2000],
+                explanation=f"Unified diff failed to apply in sandbox (exit={{apply_res.returncode}}).",
+                metadata={{
+                    "patch_applies": 0,
+                    "check_passed": 0,
+                    "git_metadata_valid": git_metadata_valid,
+                    "git_metadata_status": git_metadata_status,
+                }},
+            )
+
+        stage_check = str((state.metadata or {{}}).get("stage_check") or "").strip()
+        if not stage_check:
+            return Score(
+                value=0.0,
+                answer=normalized_diff[:2000],
+                explanation=(
+                    "Patch applied cleanly, but sample metadata defines no stage_check command; "
+                    "refusing unverified 1.0."
+                ),
+                metadata={{
+                    "patch_applies": 1,
+                    "check_passed": None,
+                    "git_metadata_valid": git_metadata_valid,
+                    "git_metadata_status": git_metadata_status,
+                }},
+            )
+
+        chk_res = await sbx.exec(
+            ["sh", "-lc", stage_check],
+            timeout=SANDBOX_TIMEOUT_SEC,
+        )
+        check_passed = 1 if chk_res.success else 0
         return Score(
-            value=1.0 if "diff --git" in completion or "```" in completion else 0.0,
-            answer=completion[:2000],
+            value=1.0 if chk_res.success else 0.0,
+            answer=normalized_diff[:2000],
             explanation=(
-                f"Template check complete for target digest {{target.text[:12]}}; "
-                "wire full test patch runner before claiming official NBS-v1 scores."
+                f"Patch applied; stage_check {{'passed' if chk_res.success else 'failed'}} "
+                f"(exit={{chk_res.returncode}}, git_metadata={{git_metadata_status}})."
             ),
+            metadata={{
+                "patch_applies": 1,
+                "check_passed": check_passed,
+                "git_metadata_valid": git_metadata_valid,
+                "git_metadata_status": git_metadata_status,
+            }},
         )
 
     return score
