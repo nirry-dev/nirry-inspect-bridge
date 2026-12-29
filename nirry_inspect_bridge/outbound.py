@@ -15,7 +15,7 @@ DEFAULT_EVALBOX_IMAGE = (
 PUBLIC_SPLITS = ("playable_taste", "public_open_audit")
 
 _FENCED_BLOCK_RE = re.compile(r"```(?:diff|patch)?[ \t]*\r?\n(.*?)```", re.DOTALL | re.IGNORECASE)
-_GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-fA-F]+\.\.[0-9a-fA-F]+(?: [0-7]{6})?$")
+_GIT_INDEX_LINE_RE = re.compile(r"^index(?:[ \t]|$)")
 
 
 def _extract_unified_diff(text: str) -> str:
@@ -39,10 +39,10 @@ def _extract_unified_diff(text: str) -> str:
         lines = candidate.splitlines()
         start = 0
         for idx, line in enumerate(lines):
-            if line.startswith("diff --git ") or line.startswith("--- "):
+            if line.startswith(("diff --git ", "--- ")) or _GIT_INDEX_LINE_RE.match(line):
                 start = idx
                 break
-        cleaned = "\n".join(lines[start:]).strip()
+        cleaned = "\n".join(lines[start:]).rstrip("\n")
         return cleaned + "\n" if cleaned else ""
     return ""
 
@@ -124,6 +124,116 @@ def _bundle_to_sample_dict(bundle: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+_GIT_METADATA_HELPERS = r'''
+# The patch and its optional blob claims are independent. A successful Git
+# dry run checks hunks but can ignore bad object IDs and warn about file modes.
+_BLOB_PROBE = r"""file=./$1
+part=$file
+while [ "$part" != . ]; do
+    [ ! -L "$part" ] || exit 2
+    part=${part%/*}
+done
+if [ ! -e "$file" ]; then
+    printf 'absent\n'
+    exit 0
+fi
+[ -f "$file" ] || exit 2
+# Git records the owner's executable bit, independently of our effective user.
+permissions=$(LC_ALL=C command -p ls -ld "$file") || exit 2
+case "$permissions" in
+    -??[xs]*) mode=100755 ;;
+    -??[-S]*) mode=100644 ;;
+    *) exit 2 ;;
+esac
+oid=$(git hash-object --no-filters -- "$file") || exit 2
+printf '%s %s\n' "$oid" "$mode"
+"""
+_INDEX_FIELDS = re.compile(r"index ([0-9a-fA-F]{4,64})\.\.([0-9a-fA-F]{4,64})(?: ([0-7]{6}))?")
+
+
+def _index_plan(diff: str):
+    """Map each optional index to the actual file named by its hunk headers."""
+    claims = {}
+    for block in re.split(r"(?m)(?=^diff --git )", diff):
+        lines = block.splitlines()
+        indices = [i for i, line in enumerate(lines) if _GIT_INDEX_LINE_RE.match(line)]
+        if not indices:
+            continue
+        if len(indices) != 1:
+            return {}, "duplicate_index"
+        index = indices[0]
+        match = _INDEX_FIELDS.fullmatch(lines[index])
+        if not match:
+            return {}, "malformed_index"
+        headers = [
+            i for i in range(len(lines) - 2)
+            if lines[i].startswith("--- ") and lines[i + 1].startswith("+++ ")
+            and lines[i + 2].startswith("@@ ")
+        ]
+        if len(headers) != 1:
+            return {}, "unverified_path"
+        h = headers[0]
+        if index >= h:
+            return {}, "malformed_index"
+        old, new = (line[4:].split("\t")[0] for line in lines[h:h + 2])
+        created, deleted = old == "/dev/null", new == "/dev/null"
+        path = (new if created else old)[2:]
+        # Report unsupported path shapes separately. Never guess which bytes Git changed.
+        if ((not created and old != "a/" + path) or (not deleted and new != "b/" + path)
+                or (created and deleted) or path in claims or len(claims) >= 64
+                or not re.fullmatch(r"[\w./ +@-]+", path)
+                or any(part in ("", ".", "..", ".git") for part in path.lower().split("/"))):
+            return {}, "unverified_path"
+        if lines[0].startswith("diff --git ") and lines[0] != f"diff --git a/{path} b/{path}":
+            return {}, "unverified_path"
+        claims[path] = (match.groups(), created, deleted)
+    return claims, None
+
+
+async def _blob(sbx: Any, path: str):
+    # Never interpolate a proposed path into shell source. Read only regular
+    # files inside the same sandbox used for application, before any tests run.
+    try:
+        result = await sbx.exec(
+            ["sh", "-c", _BLOB_PROBE, "nirry-blob", path], timeout=SANDBOX_TIMEOUT_SEC
+        )
+    except (OSError, RuntimeError, TimeoutError, UnicodeError):
+        return None
+    if not result.success or not isinstance(result.stdout, str):
+        return None
+    row = result.stdout.strip()
+    if row == "absent":
+        return ("", "")
+    found = re.fullmatch(r"([0-9a-f]{40}|[0-9a-f]{64}) (100644|100755)", row)
+    return found.groups() if found else None
+
+
+async def _metadata_score(sbx: Any, claims, problem, before, applied: bool):
+    if problem:
+        return (None if problem == "unverified_path" else 0), problem
+    if not claims:
+        return None, "omitted_unscored"
+    if not applied:
+        return None, "unverified_apply_failed"
+    unknown = False
+    for path, ((old, new, mode), created, deleted) in claims.items():
+        after = await _blob(sbx, path)
+        for actual, prefix, absent in ((before[path], old, created), (after, new, deleted)):
+            if actual is None:
+                unknown = True
+                continue
+            oid, actual_mode = actual
+            if absent:
+                if oid or prefix.strip("0") or mode:
+                    return 0, "invalid_blob_or_mode"
+            elif not oid:
+                unknown = True
+            elif not oid.startswith(prefix.lower()) or (mode and mode != actual_mode):
+                return 0, "invalid_blob_or_mode"
+    return (None, "unverified_blob") if unknown else (1, "valid")
+'''
+
+
 def export_bundle_to_inspect_py(
     bundles: Sequence[Mapping[str, Any]],
     *,
@@ -173,7 +283,7 @@ SYSTEM_PROMPT = (
 )
 
 _FENCED_BLOCK_RE = re.compile(r"```(?:diff|patch)?[ \\t]*\\r?\\n(.*?)```", re.DOTALL | re.IGNORECASE)
-_GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-fA-F]+\\.\\.[0-9a-fA-F]+(?: [0-7]{{6}})?$")
+_GIT_INDEX_LINE_RE = re.compile({_GIT_INDEX_LINE_RE.pattern!r})
 
 
 def _extract_unified_diff(text: str) -> str:
@@ -197,10 +307,10 @@ def _extract_unified_diff(text: str) -> str:
         lines = candidate.splitlines()
         start = 0
         for idx, line in enumerate(lines):
-            if line.startswith("diff --git ") or line.startswith("--- "):
+            if line.startswith(("diff --git ", "--- ")) or _GIT_INDEX_LINE_RE.match(line):
                 start = idx
                 break
-        cleaned = "\\n".join(lines[start:]).strip()
+        cleaned = "\\n".join(lines[start:]).rstrip("\\n")
         return cleaned + "\\n" if cleaned else ""
     return ""
 
@@ -219,6 +329,8 @@ def _normalize_unified_diff(diff_text: str) -> tuple[str, bool]:
         normalized += "\\n"
     return normalized, has_index_line
 
+
+{_GIT_METADATA_HELPERS}
 
 async def _stage_patch(sbx: Any, path: str, content: str) -> None:
     if hasattr(sbx, "write_file"):
@@ -266,17 +378,8 @@ def evalbox_patch_scorer() -> Scorer:
         normalized_diff, has_index_line = _normalize_unified_diff(raw_diff)
         sbx = sandbox()
 
-        if has_index_line:
-            await _stage_patch(sbx, "/tmp/nirry_raw.patch", raw_diff)
-            raw_chk = await sbx.exec(
-                ["sh", "-lc", "git apply --check /tmp/nirry_raw.patch"],
-                timeout=SANDBOX_TIMEOUT_SEC,
-            )
-            git_metadata_valid: int | None = 1 if raw_chk.success else 0
-            git_metadata_status = "valid" if raw_chk.success else "invalid_blob_or_mode"
-        else:
-            git_metadata_valid = None
-            git_metadata_status = "omitted_unscored"
+        claims, problem = _index_plan(raw_diff) if has_index_line else ({{}}, None)
+        before = {{path: await _blob(sbx, path) for path in claims}}
 
         await _stage_patch(sbx, "/tmp/nirry_candidate.patch", normalized_diff)
         apply_res = await sbx.exec(
@@ -288,6 +391,9 @@ def evalbox_patch_scorer() -> Scorer:
                 "&& patch --batch --forward -p1 -i /tmp/nirry_candidate.patch)",
             ],
             timeout=SANDBOX_TIMEOUT_SEC,
+        )
+        git_metadata_valid, git_metadata_status = await _metadata_score(
+            sbx, claims, problem, before, apply_res.success
         )
         if not apply_res.success:
             return Score(
