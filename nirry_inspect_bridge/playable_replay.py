@@ -760,9 +760,23 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   const btnD = document.getElementById("toggle-d");
   const citCard = document.getElementById("citation-card");
 
-  elTitle.textContent = data.title;
-  elSub.textContent = data.subtitle;
-  elCap.textContent = "budget cap $" + Number(data.budget_cap_usd).toFixed(2);
+  function isFiniteNum(v) {{
+    return typeof v === "number" && Number.isFinite(v);
+  }}
+
+  function fmtUsd(v, missingLabel) {{
+    return isFiniteNum(v) ? ("$" + v.toFixed(2)) : (missingLabel || "cost unknown");
+  }}
+
+  function fmtInt(v, missingLabel) {{
+    return isFiniteNum(v) ? v.toLocaleString() : (missingLabel || "unavailable");
+  }}
+
+  elTitle.textContent = data.title || "Swarm Replay";
+  elSub.textContent = data.subtitle || "";
+  elCap.textContent = isFiniteNum(data.budget_cap_usd)
+    ? ("budget cap $" + data.budget_cap_usd.toFixed(2))
+    : "budget cap: uncapped";
   elScrub.max = String(Math.max(0, events.length - 1));
 
   const ALLOWED_ACCENTS = new Set(["teal", "amber", "rose"]);
@@ -770,32 +784,50 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
 
   function renderCacheBars() {{
     elBars.textContent = "";
-    (data.cache_builders || []).forEach(function (b) {{
-      const total = Math.max(1, b.cw1h + b.cache_read + b.uncached);
-      const hitPct = Math.round((b.cache_read / total) * 100);
+    const builders = Array.isArray(data.cache_builders) ? data.cache_builders : [];
+    if (builders.length === 0) {{
+      const empty = document.createElement("div");
+      empty.style.color = "#8b9bb4";
+      empty.style.fontSize = "12px";
+      empty.textContent = "No prompt-cache breakdown recorded for this run.";
+      elBars.appendChild(empty);
+      return;
+    }}
+    builders.forEach(function (b) {{
       const wrap = document.createElement("div");
       const label = document.createElement("div");
       label.className = "cache-label-row";
       const nameSpan = document.createElement("span");
-      nameSpan.textContent = String(b.builder);
+      nameSpan.textContent = String(b.builder || "Worker");
       const metaSpan = document.createElement("span");
       metaSpan.style.color = "#8b9bb4";
-      metaSpan.textContent = hitPct + "% hit · " + total.toLocaleString() + " tok";
+      const hasAll = isFiniteNum(b.cw1h) && isFiniteNum(b.cache_read) && isFiniteNum(b.uncached);
       label.appendChild(nameSpan);
       label.appendChild(metaSpan);
       const track = document.createElement("div");
       track.className = "bar-track";
-      [
-        ["seg-cw1h", b.cw1h],
-        ["seg-read", b.cache_read],
-        ["seg-uncached", b.uncached]
-      ].forEach(function (pair) {{
-        if (pair[1] <= 0) return;
-        const seg = document.createElement("div");
-        seg.className = pair[0];
-        seg.style.width = ((pair[1] / total) * 100).toFixed(2) + "%";
-        track.appendChild(seg);
-      }});
+      if (!hasAll) {{
+        metaSpan.textContent = "stats unavailable";
+      }} else {{
+        const total = b.cw1h + b.cache_read + b.uncached;
+        if (total <= 0) {{
+          metaSpan.textContent = "0 tok";
+        }} else {{
+          const hitPct = Math.round((b.cache_read / total) * 100);
+          metaSpan.textContent = hitPct + "% hit · " + total.toLocaleString() + " tok";
+          [
+            ["seg-cw1h", b.cw1h],
+            ["seg-read", b.cache_read],
+            ["seg-uncached", b.uncached]
+          ].forEach(function (pair) {{
+            if (pair[1] <= 0) return;
+            const seg = document.createElement("div");
+            seg.className = pair[0];
+            seg.style.width = ((pair[1] / total) * 100).toFixed(2) + "%";
+            track.appendChild(seg);
+          }});
+        }}
+      }}
       wrap.appendChild(label);
       wrap.appendChild(track);
       elBars.appendChild(wrap);
@@ -806,20 +838,20 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
     elArms.textContent = "";
     (data.arms || []).forEach(function (arm) {{
       const row = document.createElement("div");
-      row.className = "arm-row" + (arm.id === activeArm ? " current" : "");
+      row.className = "arm-row" + (activeArm !== null && arm.id === activeArm ? " current" : "");
       const idSpan = document.createElement("span");
       idSpan.className = "arm-id";
-      idSpan.textContent = String(arm.label);
+      idSpan.textContent = String(arm.label || arm.id || "Arm");
       const nameSpan = document.createElement("span");
       nameSpan.style.color = "#cbd5e1";
-      nameSpan.textContent = String(arm.name);
+      nameSpan.textContent = String(arm.name || "");
       const usdSpan = document.createElement("span");
       usdSpan.className = "arm-usd";
-      usdSpan.textContent = "$" + Number(arm.total_usd).toFixed(2);
+      usdSpan.textContent = fmtUsd(arm.total_usd, "cost unknown");
       const pillSpan = document.createElement("span");
       const accent = ALLOWED_ACCENTS.has(arm.accent) ? arm.accent : "teal";
       pillSpan.className = "pill " + accent;
-      pillSpan.textContent = String(arm.status);
+      pillSpan.textContent = String(arm.status || "unknown");
       row.appendChild(idSpan);
       row.appendChild(nameSpan);
       row.appendChild(usdSpan);
@@ -829,26 +861,56 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   }}
 
   function renderHandoff() {{
-    const item = data.handoff_comparison[handoffMode];
-    document.getElementById("handoff-title").textContent = item.title;
-    document.getElementById("ho-tokens").textContent = item.tokens.toLocaleString();
-    document.getElementById("ho-bytes").textContent = item.bytes.toLocaleString();
-    document.getElementById("ho-cache").textContent = item.cache_reuse_pct + "%";
-    document.getElementById("ho-excerpt").textContent = item.excerpt;
+    const cmp = data.handoff_comparison;
+    const hasC = !!(cmp && cmp.arm_c);
+    const hasD = !!(cmp && cmp.arm_d);
+    btnC.disabled = !hasC;
+    btnD.disabled = !hasD;
+    if (!hasC && !hasD) {{
+      document.getElementById("handoff-title").textContent = "No paired handoff comparison recorded for this run.";
+      document.getElementById("ho-tokens").textContent = "unavailable";
+      document.getElementById("ho-bytes").textContent = "unavailable";
+      document.getElementById("ho-cache").textContent = "unavailable";
+      document.getElementById("ho-excerpt").textContent = "";
+      btnC.classList.remove("active");
+      btnD.classList.remove("active");
+      return;
+    }}
+    if (handoffMode === "arm_d" && !hasD) handoffMode = "arm_c";
+    if (handoffMode === "arm_c" && !hasC) handoffMode = "arm_d";
+    const item = cmp[handoffMode];
+    document.getElementById("handoff-title").textContent = item.title || "";
+    document.getElementById("ho-tokens").textContent = fmtInt(item.tokens, "unavailable");
+    document.getElementById("ho-bytes").textContent = fmtInt(item.bytes, "unavailable");
+    document.getElementById("ho-cache").textContent = isFiniteNum(item.cache_reuse_pct)
+      ? (item.cache_reuse_pct + "%")
+      : "unavailable";
+    document.getElementById("ho-excerpt").textContent = item.excerpt || "";
     btnC.classList.toggle("active", handoffMode === "arm_c");
     btnD.classList.toggle("active", handoffMode === "arm_d");
   }}
 
   function renderCitation() {{
     const cit = data.verifier_citation;
-    document.getElementById("cit-badge").textContent = cit.badge;
-    document.getElementById("cit-severity").textContent = cit.severity;
-    document.getElementById("cit-summary").textContent = cit.summary;
-    document.getElementById("cit-loc").textContent = cit.module_label + " · " + cit.line_range + " · " + cit.verifier_family;
-    document.getElementById("cit-rationale").textContent = cit.rationale;
-    document.getElementById("cit-resolution").textContent = "Resolution: " + cit.resolution;
     const diffEl = document.getElementById("cit-diff");
     diffEl.textContent = "";
+    if (!cit) {{
+      document.getElementById("cit-badge").textContent = "Verifier Citation";
+      document.getElementById("cit-severity").textContent = "none";
+      document.getElementById("cit-summary").textContent = "No verifier citation recorded for this run.";
+      document.getElementById("cit-loc").textContent = "";
+      document.getElementById("cit-rationale").textContent = "";
+      document.getElementById("cit-resolution").textContent = "";
+      citCard.disabled = true;
+      return;
+    }}
+    citCard.disabled = false;
+    document.getElementById("cit-badge").textContent = cit.badge || "Verifier Citation";
+    document.getElementById("cit-severity").textContent = cit.severity || "";
+    document.getElementById("cit-summary").textContent = cit.summary || "";
+    document.getElementById("cit-loc").textContent = [cit.module_label, cit.line_range, cit.verifier_family].filter(Boolean).join(" · ");
+    document.getElementById("cit-rationale").textContent = cit.rationale || "";
+    document.getElementById("cit-resolution").textContent = cit.resolution ? ("Resolution: " + cit.resolution) : "";
     (cit.diff_lines || []).forEach(function (dl) {{
       const row = document.createElement("div");
       const kind = ALLOWED_DIFF_KINDS.has(dl.kind) ? dl.kind : "ctx";
@@ -865,18 +927,45 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   }}
 
   function renderStep(nextIdx) {{
+    if (events.length === 0) {{
+      idx = 0;
+      elScrub.value = "0";
+      elScrub.disabled = true;
+      btnPrev.disabled = true;
+      btnNext.disabled = true;
+      btnPlay.disabled = true;
+      btnReset.disabled = true;
+      elStep.textContent = "Step 0 / 0";
+      elTicker.textContent = "cost unknown";
+      elTime.textContent = "t = —";
+      elCacheBadge.textContent = "stats unavailable";
+      elActor.textContent = "No timeline events";
+      elPhase.textContent = "empty";
+      elSummary.textContent = "No recorded timeline events for this run.";
+      renderArms(null);
+      return;
+    }}
+    elScrub.disabled = false;
+    btnPrev.disabled = false;
+    btnNext.disabled = false;
+    btnPlay.disabled = false;
+    btnReset.disabled = false;
     idx = Math.max(0, Math.min(events.length - 1, nextIdx));
     const ev = events[idx];
     elScrub.value = String(idx);
     elStep.textContent = "Step " + (idx + 1) + " / " + events.length;
-    elTicker.textContent = "$" + Number(ev.usd_cumulative).toFixed(2);
-    elTime.textContent = "t = " + ev.t_sec + "s";
-    elCacheBadge.textContent = "cache: " + ev.cache_event + " · in " + ev.tokens_in.toLocaleString() + " / out " + ev.tokens_out.toLocaleString();
-    elActor.textContent = ev.actor + " (" + "Arm " + ev.arm + ")";
-    elPhase.textContent = ev.phase;
-    elSummary.textContent = ev.summary;
+    elTicker.textContent = fmtUsd(ev.usd_cumulative, "cost unknown");
+    elTime.textContent = isFiniteNum(ev.t_sec) ? ("t = " + ev.t_sec + "s") : "t = unavailable";
+    const cacheLabel = ev.cache_event ? String(ev.cache_event) : "unavailable";
+    const tokLabel = (isFiniteNum(ev.tokens_in) && isFiniteNum(ev.tokens_out))
+      ? ("in " + ev.tokens_in.toLocaleString() + " / out " + ev.tokens_out.toLocaleString())
+      : "tokens unavailable";
+    elCacheBadge.textContent = "cache: " + cacheLabel + " · " + tokLabel;
+    elActor.textContent = String(ev.actor || "Worker") + " (Arm " + String(ev.arm || "?") + ")";
+    elPhase.textContent = String(ev.phase || "");
+    elSummary.textContent = String(ev.summary || "");
     renderArms(ev.arm);
-    if (ev.has_citation && !citCard.classList.contains("open")) {{
+    if (ev.has_citation && data.verifier_citation && !citCard.classList.contains("open")) {{
       citCard.classList.add("open");
       citCard.setAttribute("aria-expanded", "true");
     }}
@@ -891,6 +980,7 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   }}
 
   function togglePlay() {{
+    if (events.length === 0) return;
     if (timer !== null) {{
       stopPlay();
       return;
