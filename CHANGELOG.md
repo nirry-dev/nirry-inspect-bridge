@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.1] - 2026-12-29
 
+### Changed
+- Replaced placeholder `evalbox_patch_scorer` template in `outbound.py` with a 3-dimension split patch-applying scorer (`patch_applies`, `check_passed`, `git_metadata_valid`) that extracts real unified diffs (`---`/`+++`/`@@`), normalizes optional `git index` lines without breaking hunk application, executes `state.metadata["stage_check"]` inside the sandbox, and refuses unverified `1.0` scores when `stage_check` is empty.
+- Updated generated `SYSTEM_PROMPT` to omit optional `git index` metadata lines rather than guessing blob hashes and to preserve exact function/module signatures expected by the external harness.
+
 ### Fixed
 - Escaped HTML title interpolation (`html.escape(..., quote=True)`) and replaced dynamic `innerHTML` rendering with `document.createElement` + `textContent` and strict CSS class allowlists in `playable_replay.py`.
 - Escaped `<!--` inside inline JSON script payloads in `playable_replay.py`.
