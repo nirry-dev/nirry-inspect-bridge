@@ -81,6 +81,15 @@ class InboundTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             convert_swebench_task(bad)
 
+    def test_invalid_budget_usd_raises_value_error(self) -> None:
+        bad_values = (0, 0.0, -0.25, float("nan"), float("inf"), float("-inf"), True)
+        for val in bad_values:
+            with self.subTest(budget_usd=val):
+                with self.assertRaises(ValueError):
+                    convert_swebench_task(_sample_swebench(), budget_usd=val)
+                with self.assertRaises(ValueError):
+                    convert_bigcodebench_task(_sample_bigcodebench(), budget_usd=val)
+
     def test_auto_detect_and_jsonl_stream(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

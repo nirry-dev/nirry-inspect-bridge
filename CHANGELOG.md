@@ -5,6 +5,14 @@ All notable changes to `nirry-inspect-bridge` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-29
+
+### Fixed
+- Escaped HTML title interpolation (`html.escape(..., quote=True)`) and replaced dynamic `innerHTML` rendering with `document.createElement` + `textContent` and strict CSS class allowlists in `playable_replay.py`.
+- Escaped `<!--` inside inline JSON script payloads in `playable_replay.py`.
+- Rolled up child `gen_ai.usage.cache_read_input_tokens` onto the root span attributes in `work_run_to_spans`.
+- Validated `budget_usd` in `_build_arms` to reject non-finite, boolean, zero, and negative budgets with `ValueError`.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added

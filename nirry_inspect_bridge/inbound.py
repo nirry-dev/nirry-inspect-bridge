@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -138,11 +139,17 @@ def _derive_stratum(source: str, record: Mapping[str, Any]) -> str:
 
 
 def _build_arms(task_id: str, budget_usd: float) -> List[Dict[str, Any]]:
+    if isinstance(budget_usd, bool):
+        raise ValueError(f"budget_usd must be a positive finite number, got {budget_usd!r}.")
+    budget = float(budget_usd)
+    if not math.isfinite(budget) or budget <= 0.0:
+        raise ValueError(f"budget_usd must be a positive finite number, got {budget_usd!r}.")
+    rounded_budget = round(budget, 4)
     arms: List[Dict[str, Any]] = []
     for template in DEFAULT_FIVE_ARMS:
         arm = dict(template)
         arm["run_key"] = f"{task_id}::arm-{template['arm_id']}"
-        arm["budget_cap_usd"] = round(float(budget_usd), 4)
+        arm["budget_cap_usd"] = rounded_budget
         arms.append(arm)
     return arms
 

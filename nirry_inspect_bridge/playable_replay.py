@@ -12,6 +12,7 @@ Produces a completely self-contained HTML file with:
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
@@ -258,13 +259,18 @@ def build_synthetic_swarm_run() -> Dict[str, Any]:
 
 
 def _safe_json_for_script(data: Mapping[str, Any]) -> str:
-    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return (
+        json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        .replace("</", "<\\/")
+        .replace("<!--", "\\u003c!--")
+    )
 
 
 def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> str:
     """Render a self-contained dark-mode interactive HTML Swarm Replay Widget."""
     payload = dict(run_data) if run_data is not None else build_synthetic_swarm_run()
     title = str(payload.get("title") or "Swarm Replay")
+    safe_title = html.escape(title, quote=True)
     json_blob = _safe_json_for_script(payload)
 
     return f"""<!DOCTYPE html>
@@ -272,7 +278,7 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Nirry Playable Science</title>
+<title>{safe_title} · Nirry Playable Science</title>
 <style>
   :root {{
     --bg: #06070a;
@@ -620,7 +626,7 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   <header class="topbar">
     <div>
       <div class="kicker">Nirry Labs · Playable Science Replay</div>
-      <h1 id="replay-title">{title}</h1>
+      <h1 id="replay-title">{safe_title}</h1>
       <div class="subtitle" id="replay-subtitle"></div>
     </div>
     <div class="badge"><span class="badge-dot"></span><span>Zero-CDN · Self-Contained Synthetic Replay</span></div>
@@ -759,15 +765,24 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   elCap.textContent = "budget cap $" + Number(data.budget_cap_usd).toFixed(2);
   elScrub.max = String(Math.max(0, events.length - 1));
 
+  const ALLOWED_ACCENTS = new Set(["teal", "amber", "rose"]);
+  const ALLOWED_DIFF_KINDS = new Set(["ctx", "add", "del"]);
+
   function renderCacheBars() {{
-    elBars.innerHTML = "";
+    elBars.textContent = "";
     (data.cache_builders || []).forEach(function (b) {{
       const total = Math.max(1, b.cw1h + b.cache_read + b.uncached);
       const hitPct = Math.round((b.cache_read / total) * 100);
       const wrap = document.createElement("div");
       const label = document.createElement("div");
       label.className = "cache-label-row";
-      label.innerHTML = "<span>" + b.builder + "</span><span style='color:#8b9bb4'>" + hitPct + "% hit · " + total.toLocaleString() + " tok</span>";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = String(b.builder);
+      const metaSpan = document.createElement("span");
+      metaSpan.style.color = "#8b9bb4";
+      metaSpan.textContent = hitPct + "% hit · " + total.toLocaleString() + " tok";
+      label.appendChild(nameSpan);
+      label.appendChild(metaSpan);
       const track = document.createElement("div");
       track.className = "bar-track";
       [
@@ -788,15 +803,27 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
   }}
 
   function renderArms(activeArm) {{
-    elArms.innerHTML = "";
+    elArms.textContent = "";
     (data.arms || []).forEach(function (arm) {{
       const row = document.createElement("div");
       row.className = "arm-row" + (arm.id === activeArm ? " current" : "");
-      row.innerHTML =
-        "<span class='arm-id'>" + arm.label + "</span>" +
-        "<span style='color:#cbd5e1'>" + arm.name + "</span>" +
-        "<span class='arm-usd'>$" + Number(arm.total_usd).toFixed(2) + "</span>" +
-        "<span class='pill " + arm.accent + "'>" + arm.status + "</span>";
+      const idSpan = document.createElement("span");
+      idSpan.className = "arm-id";
+      idSpan.textContent = String(arm.label);
+      const nameSpan = document.createElement("span");
+      nameSpan.style.color = "#cbd5e1";
+      nameSpan.textContent = String(arm.name);
+      const usdSpan = document.createElement("span");
+      usdSpan.className = "arm-usd";
+      usdSpan.textContent = "$" + Number(arm.total_usd).toFixed(2);
+      const pillSpan = document.createElement("span");
+      const accent = ALLOWED_ACCENTS.has(arm.accent) ? arm.accent : "teal";
+      pillSpan.className = "pill " + accent;
+      pillSpan.textContent = String(arm.status);
+      row.appendChild(idSpan);
+      row.appendChild(nameSpan);
+      row.appendChild(usdSpan);
+      row.appendChild(pillSpan);
       elArms.appendChild(row);
     }});
   }}
@@ -821,10 +848,11 @@ def render_swarm_replay_html(run_data: Optional[Mapping[str, Any]] = None) -> st
     document.getElementById("cit-rationale").textContent = cit.rationale;
     document.getElementById("cit-resolution").textContent = "Resolution: " + cit.resolution;
     const diffEl = document.getElementById("cit-diff");
-    diffEl.innerHTML = "";
+    diffEl.textContent = "";
     (cit.diff_lines || []).forEach(function (dl) {{
       const row = document.createElement("div");
-      row.className = "diff-line " + dl.kind;
+      const kind = ALLOWED_DIFF_KINDS.has(dl.kind) ? dl.kind : "ctx";
+      row.className = "diff-line " + kind;
       const ln = document.createElement("span");
       ln.className = "ln";
       ln.textContent = String(dl.num);

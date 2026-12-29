@@ -57,7 +57,7 @@ class OtelTests(unittest.TestCase):
                 {
                     "stage": "builder_1",
                     "model": "claude-haiku-4-5",
-                    "usage": {"input_tokens": 5000, "output_tokens": 200, "cw1h_tokens": 4800},
+                    "usage": {"input_tokens": 5000, "output_tokens": 200, "cw1h_tokens": 4800, "cache_read_tokens": 1100},
                     "cost_usd": 0.02,
                     "start_ts": "2026-12-29T12:00:00Z",
                     "duration_ms": 1000,
@@ -65,7 +65,7 @@ class OtelTests(unittest.TestCase):
                 {
                     "stage": "verifier",
                     "model": "gpt-6.3-astra",
-                    "usage": {"input_tokens": 6000, "output_tokens": 350, "cw5m_tokens": 1200},
+                    "usage": {"input_tokens": 6000, "output_tokens": 350, "cw5m_tokens": 1200, "cache_read_input_tokens": 900},
                     "cost_usd": 0.05,
                     "start_ts": "2026-12-29T12:00:02Z",
                     "duration_ms": 1500,
@@ -82,6 +82,7 @@ class OtelTests(unittest.TestCase):
         self.assertEqual(c1["parentSpanId"], root["spanId"])
         self.assertEqual(root["attributes"]["gen_ai.usage.input_tokens"], 11000)
         self.assertEqual(root["attributes"]["gen_ai.usage.output_tokens"], 550)
+        self.assertEqual(root["attributes"]["gen_ai.usage.cache_read_input_tokens"], 2000)
         self.assertEqual(root["attributes"]["nirry.cache.write_1h_tokens"], 4800)
         self.assertEqual(root["attributes"]["nirry.cache.write_5m_tokens"], 1200)
         self.assertAlmostEqual(root["attributes"]["nirry.cost_usd"], 0.07, places=6)

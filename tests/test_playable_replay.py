@@ -44,6 +44,17 @@ class PlayableReplayTests(unittest.TestCase):
         # Zero external CDN links
         self.assertNotRegex(html, r'https?://[^\s"\'<>]+')
 
+    def test_title_is_html_escaped_and_js_avoids_innerhtml(self) -> None:
+        run = build_synthetic_swarm_run()
+        xss_title = '<script>alert("xss")</script> & More'
+        run["title"] = xss_title
+        html = render_swarm_replay_html(run)
+        self.assertNotIn("<title>" + xss_title, html)
+        self.assertNotIn('id="replay-title">' + xss_title, html)
+        self.assertIn("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; More", html)
+        self.assertNotIn(".innerHTML", html)
+        self.assertIn("ALLOWED_ACCENTS", html)
+
     def test_opsec_and_publish_check_clean(self) -> None:
         html = render_swarm_replay_html(build_synthetic_swarm_run())
         visible = _strip_style_and_non_json_script(html)

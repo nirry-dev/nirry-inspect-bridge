@@ -26,7 +26,7 @@ from .playable_replay import (
     write_swarm_replay_html,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "__version__",
