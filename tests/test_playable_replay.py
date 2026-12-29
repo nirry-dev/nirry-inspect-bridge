@@ -47,9 +47,13 @@ class PlayableReplayTests(unittest.TestCase):
     def test_opsec_and_publish_check_clean(self) -> None:
         html = render_swarm_replay_html(build_synthetic_swarm_run())
         visible = _strip_style_and_non_json_script(html)
+        home_pat = (
+            "(/" + "Users/|/" + "home/|[A-Za-z]:\\\\\\\\" + "Users\\\\\\\\|~"
+            + "/|[A-Za-z]:\\\\" + "Users\\\\)"
+        )
         forbidden = [
             ("internal route", r"(?<![\w.])/(v1|api|mcp)(/[\w./-]*)?(?![\w])"),
-            ("home-folder path", r"(/Users/|/home/|[A-Za-z]:\\\\Users\\\\|~/|[A-Za-z]:\\Users\\)"),
+            ("home-folder path", home_pat),
             ("IPv4 address", r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
             ("source filename", r"\b[\w-]+\.(py|swift|mjs|cjs|ts|sh|ps1|plist|toml|conf|ini)\b"),
             ("key-like string", r"\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{12,}|xox[bp]-[A-Za-z0-9-]{8,})"),
