@@ -5,6 +5,11 @@ All notable changes to `nirry-inspect-bridge` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-29
+
+### Fixed
+- Verified optional `git index` blob SHA prefixes (including exact final newlines), file modes, and duplicate or malformed `index` headers directly against sandbox file contents and Git blobs in `outbound.py` (`evalbox_patch_scorer`), preventing false-valid `git_metadata_valid` scores when `git apply --check` ignores bogus blob hashes without `--index`.
+
 ## [0.1.1] - 2026-12-29
 
 ### Changed

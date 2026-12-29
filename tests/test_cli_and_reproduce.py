@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import nirry_inspect_bridge
 import reproduce_figures
 from nirry_inspect_bridge.cli import main as cli_main
 
@@ -102,6 +103,13 @@ class CliAndReproduceTests(unittest.TestCase):
                 reproduce_figures.main([str(rows_path), "--svg-manifest", str(manifest_path)]),
                 1,
             )
+
+    def test_version_metadata_parity(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(nirry_inspect_bridge.__version__, "0.1.2")
+        self.assertIn('version = "0.1.2"', (root / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn("version: 0.1.2", (root / "CITATION.cff").read_text(encoding="utf-8"))
+        self.assertIn("## [0.1.2]", (root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
